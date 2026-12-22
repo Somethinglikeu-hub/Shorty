@@ -26,11 +26,10 @@ async function main(): Promise<void> {
     youtubeClient
   });
 
+  await queue.recoverPendingJobs();
   app.listen(config.port, () => {
     console.log(`Shorty service running on http://localhost:${config.port}`);
   });
-
-  await queue.recoverPendingJobs();
 }
 
 void main().catch((error) => {

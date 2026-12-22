@@ -131,27 +131,37 @@ export function createApp({
     }
   });
 
-  app.post("/api/jobs/:jobId/regenerate-audio", async (request, response, next) => {
-    try {
-      const existing = await store.requireJob(request.params.jobId);
-      const updated = await store.saveJob(resetJobForOperation(existing, "regenerate-audio"));
-      queue.enqueue(updated.id);
-      response.status(202).json({ job: updated });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  app.post("/api/jobs/:jobId/regenerate-visuals", async (request, response, next) => {
-    try {
-      const existing = await store.requireJob(request.params.jobId);
-      const updated = await store.saveJob(resetJobForOperation(existing, "regenerate-visuals"));
-      queue.enqueue(updated.id);
-      response.status(202).json({ job: updated });
-    } catch (error) {
-      next(error);
-    }
-  });
+  // Reserve before the first await so simultaneous requests cannot both reset
+  // the same job while a render or upload is in progress.
+  const resetting = new Set<string>();
+  for (const operation of ["regenerate-audio", "regenerate-visuals"] as const) {
+    app.post(`/api/jobs/:jobId/${operation}`, async (request, response, next) => {
+      const id = request.params.jobId;
+      if (resetting.has(id)) {
+        response.status(409).json({ error: "Job is already being reset" });
+        return;
+      }
+      resetting.add(id);
+      try {
+        const existing = await store.getJob(id);
+        if (!existing) {
+          response.status(404).json({ error: "Not found" });
+          return;
+        }
+        if (!["failed", "needs_attention", "uploaded_private"].includes(existing.status)) {
+          response.status(409).json({ error: "Job is still active" });
+          return;
+        }
+        const updated = await store.saveJob(resetJobForOperation(existing, operation));
+        queue.enqueue(updated.id);
+        response.status(202).json({ job: updated });
+      } catch (error) {
+        next(error);
+      } finally {
+        resetting.delete(id);
+      }
+    });
+  }
 
   app.get("/media/jobs/:jobId/final.mp4", async (request, response, next) => {
     try {

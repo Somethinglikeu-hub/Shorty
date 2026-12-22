@@ -92,11 +92,14 @@ export class JobStore {
     }
 
     const entries = await fs.readdir(this.jobsDir, { withFileTypes: true });
-    const jobs = await Promise.all(
-      entries
-        .filter((entry) => entry.isDirectory())
-        .map(async (entry) => await this.getJob(entry.name))
-    );
+    const directories = entries.filter(entry => entry.isDirectory());
+    const jobs: Array<ShortyJob | null> = [];
+    // Bound the number of open files during recovery and dashboard polling.
+    const batchSize = 32;
+    for (let offset = 0; offset < directories.length; offset += batchSize) {
+      const batch = directories.slice(offset, offset + batchSize);
+      jobs.push(...await Promise.all(batch.map(entry => this.getJob(entry.name))));
+    }
 
     return jobs
       .filter((job): job is ShortyJob => Boolean(job))
