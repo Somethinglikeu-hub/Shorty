@@ -49,7 +49,7 @@ describe("api", () => {
 
   it("creates and lists jobs", async () => {
     const config = createTestConfig(tempDir);
-    const queued = [];
+    const queued: string[] = [];
     const app = createApp({
       config,
       store,
@@ -79,5 +79,26 @@ describe("api", () => {
     expect(listResponse.status).toBe(200);
     expect(listResponse.body.jobs).toHaveLength(1);
     expect(listResponse.body.jobs[0].status).toBe("queued");
+  });
+
+  it("rejects active resets and accepts only one concurrent retry per job", async () => {
+    const config = createTestConfig(tempDir);
+    const queued: string[] = [];
+    const app = createApp({
+      config, store,
+      queue: { enqueue(id) { queued.push(id); }, isBusy: () => false },
+      pexelsClient: new PexelsClient(config),
+      youtubeClient: new YouTubeClient(config)
+    });
+    const job = await store.createJob({ privacy: "private", trigger: "pwa" });
+    const retry = (part: string) => request(app).post(`/api/jobs/${job.id}/regenerate-${part}`);
+    expect((await retry("audio")).status).toBe(409);
+    await store.setStatus(job.id, "uploading", "busy");
+    expect((await retry("visuals")).status).toBe(409);
+    expect(queued).toHaveLength(0);
+    await store.setStatus(job.id, "failed", "retry");
+    const responses = await Promise.all([retry("audio"), retry("visuals")]);
+    expect(responses.map(r => r.status).sort()).toEqual([202, 409]);
+    expect(queued).toEqual([job.id]);
   });
 });
